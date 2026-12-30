@@ -16,6 +16,7 @@ const zlib = require("node:zlib");
 const CHECKSUM_LINE_PATTERN = /\r?\n/;
 const CHECKSUM_FIELD_PATTERN = /\s+/;
 const LEADING_ASTERISK_PATTERN = /^\*/;
+const DOWNLOAD_TIMEOUT_MS = 30_000;
 
 const REPO = "mstuart/mcp-prune";
 const VERSION = require("./package.json").version;
@@ -82,7 +83,7 @@ function verifyChecksum(buffer, expected) {
 
 function get(url, redirects = 5) {
   return new Promise((resolve, reject) => {
-    https
+    const request = https
       .get(
         url,
         { headers: { "user-agent": `mcp-prune-npm/${VERSION}` } },
@@ -108,6 +109,9 @@ function get(url, redirects = 5) {
         }
       )
       .on("error", reject);
+    request.setTimeout(DOWNLOAD_TIMEOUT_MS, () => {
+      request.destroy(new Error("release download timed out"));
+    });
   });
 }
 

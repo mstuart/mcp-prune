@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
 const { Readable } = require("node:stream");
 const fs = require("node:fs");
+const https = require("node:https");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
@@ -16,6 +18,7 @@ const {
 
 const UNSUPPORTED_PLATFORM_PATTERN = /unsupported platform: freebsd-x64/;
 const CHECKSUM_MISMATCH_PATTERN = /checksum mismatch/;
+const DOWNLOAD_TIMEOUT_PATTERN = /download timed out/;
 
 test("targetTriple maps supported npm platform targets", () => {
   assert.equal(targetTriple("darwin", "arm64"), "aarch64-apple-darwin");
@@ -100,6 +103,33 @@ test("downloadAndInstall fails before writing when checksum mismatches", async (
   await assert.rejects(
     () => downloadAndInstall({ arch: "x64", fetch, outDir, platform: "linux" }),
     CHECKSUM_MISMATCH_PATTERN
+  );
+  assert.equal(fs.existsSync(path.join(outDir, "mcp-prune-bin")), false);
+});
+
+test("downloadAndInstall rejects when a release request times out", async (t) => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-prune-timeout-"));
+  t.after(() => fs.rmSync(outDir, { force: true, recursive: true }));
+  t.mock.method(https, "get", () => {
+    const request = new EventEmitter();
+    let onTimeout;
+    request.setTimeout = (_milliseconds, callback) => {
+      onTimeout = callback;
+    };
+    request.destroy = (error) => request.emit("error", error);
+    queueMicrotask(() => {
+      if (onTimeout) {
+        onTimeout();
+      } else {
+        request.emit("error", new Error("No request timeout was set"));
+      }
+    });
+    return request;
+  });
+
+  await assert.rejects(
+    () => downloadAndInstall({ arch: "x64", outDir, platform: "linux" }),
+    DOWNLOAD_TIMEOUT_PATTERN
   );
   assert.equal(fs.existsSync(path.join(outDir, "mcp-prune-bin")), false);
 });
